@@ -1,0 +1,65 @@
+name: Release
+
+# Push a tag like v2.0.1 and this builds the Windows installer + the Linux package and publishes them.
+# Every installed copy of NBI Watcher then offers the update automatically.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set version from tag
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          echo "VERSION = \"$V\"" > nbi/_version.py
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+      - name: Install Tesseract
+        run: choco install tesseract -y --no-progress
+      - name: Python dependencies
+        run: pip install -r requirements.txt pyinstaller
+      - name: Stage Tesseract
+        shell: cmd
+        run: |
+          robocopy "C:\Program Files\Tesseract-OCR" tess_stage /E /XD doc /XF unins000.exe unins000.dat
+          if %ERRORLEVEL% GEQ 8 exit 1
+          exit 0
+      - name: Build program
+        shell: cmd
+        run: python -m PyInstaller --noconfirm --clean --windowed --name NBI-Watcher --icon assets\nbi.ico --add-data "assets;assets" --add-data "tess_stage;tesseract" main.py
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build installer
+        shell: cmd
+        run: '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=%VERSION% installer\NBI-Watcher.iss'
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist_installer/NBI-Watcher-Setup.exe
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set version from tag
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          echo "VERSION = \"$V\"" > nbi/_version.py
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libxcb-cursor0 libegl1 libxkbcommon-x11-0 libdbus-1-3
+      - name: Build
+        run: bash installer/build_linux.sh
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: NBI-Watcher-linux-x86_64.tar.gz
